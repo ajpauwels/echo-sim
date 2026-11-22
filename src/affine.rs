@@ -1,73 +1,105 @@
-use std::ops::{Add, Mul};
+use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use rand::Rng;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::distribution::Distribution;
 
-pub struct AffineConfig {
-    scale: Option<f64>,
-    offset: Option<f64>,
+// scale * x + offset, or scale * (x + offset) when scale_offset is
+// set, i.e. the offset is then written in the inner distribution's
+// units
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, remote = "Self")]
+pub struct Affine {
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    scale: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    offset: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
     scale_offset: bool,
-    distribution: DistributionConfig,
+    distribution: Box<Distribution>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Affine<D, S, O> {
-    distribution: D,
-    scale: S,
-    offset: O,
-    scale_offset: bool,
+fn one() -> f64 {
+    1.0
 }
 
-impl<D, S, O> Affine<D, S, O>
-where
-    O: Mul<S, Output = O>,
-    S: Copy,
-{
-    pub fn new(distribution: D, scale: S, offset: O, scale_offset: bool) -> Self {
-        let offset = if scale_offset { offset * scale } else { offset };
-        Self {
-            distribution,
+fn is_one(x: &f64) -> bool {
+    *x == 1.0
+}
+
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl Affine {
+    pub fn new(
+        scale: f64,
+        offset: f64,
+        scale_offset: bool,
+        distribution: Distribution,
+    ) -> Result<Self, AffineError> {
+        if !scale.is_finite() {
+            return Err(AffineError::InvalidScale(scale));
+        }
+        if !offset.is_finite() {
+            return Err(AffineError::InvalidOffset(offset));
+        }
+        Ok(Self {
             scale,
             offset,
             scale_offset,
+            distribution: Box::new(distribution),
+        })
+    }
+}
+
+impl rand_distr::Distribution<f64> for Affine {
+    fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> f64 {
+        let x = self.distribution.sample(rng);
+        if self.scale_offset {
+            (x + self.offset) * self.scale
+        } else {
+            x * self.scale + self.offset
         }
     }
+}
 
-    pub fn inner_distribution(&self) -> &D {
-        &self.distribution
-    }
-
-    pub fn scale(&self) -> &S {
-        &self.scale
-    }
-
-    pub fn offset(&self) -> &O {
-        &self.offset
-    }
-
-    pub fn scale_offset(&self) -> bool {
-        self.scale_offset
+impl<'de> Deserialize<'de> for Affine {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let Affine {
+            scale,
+            offset,
+            scale_offset,
+            distribution,
+        } = Affine::deserialize(deserializer)?;
+        Affine::new(scale, offset, scale_offset, *distribution).map_err(de::Error::custom)
     }
 }
 
-impl<D, S, O> rand_distr::Distribution<O> for Affine<D, S, O>
-where
-    D: rand_distr::Distribution<O>,
-    S: Copy,
-    O: Mul<S, Output = O> + Add<Output = O> + Copy,
-{
-    fn sample<R: rand::Rng + ?Sized>(&self, rng: &mut R) -> O {
-        self.distribution.sample(rng) * self.scale + self.offset
+impl Serialize for Affine {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Affine::serialize(self, serializer)
     }
 }
 
-impl From<DistributionConfig> for Distribution {}
+#[derive(Debug, Clone, PartialEq)]
+pub enum AffineError {
+    InvalidScale(f64),
+    InvalidOffset(f64),
+}
 
-// impl<D, S, O> From<Affine<D, S, O>> for Distribution {
-//     fn from(value: Affine<D, S, O>) -> Self {
-//         Distribution::Affine {
-//             distribution: value,
-//         }
-//     }
-// }
+impl fmt::Display for AffineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidScale(x) => write!(f, "affine: scale must be finite, got {x}"),
+            Self::InvalidOffset(x) => write!(f, "affine: offset must be finite, got {x}"),
+        }
+    }
+}
+
+impl std::error::Error for AffineError {}

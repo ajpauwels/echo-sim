@@ -360,7 +360,6 @@ dependencies = [
  "config",
  "duration-str",
  "nexosim",
- "num-traits",
  "rand",
  "rand_distr",
  "serde",

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, fmt, time::Duration};
 
 use nexosim::{
     model::{Context, Model, schedulable},
@@ -6,7 +6,7 @@ use nexosim::{
     simulation::Address,
 };
 use rand::Rng;
-use rand_distr::Distribution;
+use rand_distr::{Distribution, weighted::WeightedIndex};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{client::Client, composition::Composition};
@@ -15,6 +15,7 @@ use crate::{client::Client, composition::Composition};
 pub struct Chat<D, R> {
     pub composition_outs: BTreeMap<String, Output<Composition>>,
     pub iat_distribution: D,
+    pub participation: WeightedIndex<f64>,
     rng: R,
 }
 
@@ -34,12 +35,17 @@ where
     D: Distribution<f64> + Send + Serialize + DeserializeOwned + 'static,
     R: Rng + Send + Serialize + DeserializeOwned + 'static,
 {
-    pub fn new_with_rng(iat_distribution: D, rng: R) -> Self {
-        Chat {
+    pub fn new_with_rng(
+        iat_distribution: D,
+        participation_weights: Vec<f64>,
+        rng: R,
+    ) -> Result<Self, ChatError> {
+        Ok(Chat {
             composition_outs: BTreeMap::default(),
             iat_distribution,
+            participation: WeightedIndex::new(participation_weights)?,
             rng,
-        }
+        })
     }
 
     pub fn add_client(&mut self, id: &str, address: impl Into<Address<Client>>) {
@@ -67,5 +73,26 @@ where
         // if let Some(output) = self.composition_outs.get_mut(&author) {
         //     output.send(Composition::new()).await;
         // }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChatError {
+    ParticipationWeights(rand::distr::weighted::Error),
+}
+
+impl fmt::Display for ChatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ChatError::ParticipationWeights(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for ChatError {}
+
+impl From<rand::distr::weighted::Error> for ChatError {
+    fn from(value: rand::distr::weighted::Error) -> Self {
+        Self::ParticipationWeights(value)
     }
 }

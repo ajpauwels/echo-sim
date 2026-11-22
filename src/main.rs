@@ -15,8 +15,10 @@ mod client;
 mod composition;
 mod config;
 mod distribution;
+mod exp;
 mod message;
 mod mixture;
+mod participation;
 mod provider;
 mod truncated;
 
@@ -26,7 +28,10 @@ fn main() -> Result<(), SimulationError> {
     let config_env_prefix = "APPCFG";
     let config = config::load_config(config_path, config_env_prefix).unwrap();
 
-    // Seed the master and sub-master rngs
+    // Seed the master and sub-master rngs. Xoshiro256++ is a non-CS
+    // PRNG as its internal 64-bit state can be trivially recovered,
+    // but it is very simple, fast, and statistically robust, making
+    // it an excellent simulation PRNG
     let mut master_rng = Xoshiro256PlusPlus::seed_from_u64(config.seed);
     let mut message_generation_rng = Xoshiro256PlusPlus::from_rng(&mut master_rng);
 
@@ -36,6 +41,7 @@ fn main() -> Result<(), SimulationError> {
     for _ in 0..1 {
         let _ = Chat::new_with_rng(
             config.message_generation.iat_distribution.clone(),
+            Vec::new(),
             Xoshiro256PlusPlus::from_rng(&mut message_generation_rng),
         );
     }

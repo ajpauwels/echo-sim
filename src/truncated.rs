@@ -1,10 +1,9 @@
-use std::{
-    fmt,
-    ops::{Bound, RangeBounds},
-};
+use std::fmt;
 
-use rand_distr::Distribution;
-use serde::{Deserialize, Serialize};
+use rand::Rng;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
+use crate::distribution::Distribution;
 
 // Since the sample logic re-samples from the inner distribution until
 // the sample is in-bounds, it's possible for poorly defined bounds to
@@ -13,73 +12,93 @@ use serde::{Deserialize, Serialize};
 // surfacing the error to the developer
 const MAX_ATTEMPTS: usize = 1_000_000;
 
-#[derive(Debug)]
-pub enum TruncatedError {
-    // A bound does not compare with itself, e.g. NaN
-    IncomparableBound,
-    // No value satisfies both bounds
-    EmptyRange,
+// Rejection-samples the inner distribution until min < x <= max; a
+// missing bound is unbounded on that side. The lower bound is
+// exclusive and the upper inclusive so that adjacent truncated
+// components partition the line
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, remote = "Self")]
+pub struct Truncated {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max: Option<f64>,
+    distribution: Box<Distribution>,
 }
 
-impl fmt::Display for TruncatedError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::IncomparableBound => write!(f, "range bound is not comparable"),
-            Self::EmptyRange => write!(f, "range contains no values"),
+impl Truncated {
+    pub fn new(
+        min: Option<f64>,
+        max: Option<f64>,
+        distribution: Distribution,
+    ) -> Result<Self, TruncatedError> {
+        if let Some(bound) = [min, max].into_iter().flatten().find(|b| !b.is_finite()) {
+            return Err(TruncatedError::InvalidBound(bound));
         }
-    }
-}
-
-impl std::error::Error for TruncatedError {}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Truncated<D, R> {
-    distribution: D,
-    range: (Bound<R>, Bound<R>),
-}
-
-fn value<R>(bound: &Bound<R>) -> Option<&R> {
-    match bound {
-        Bound::Included(v) | Bound::Excluded(v) => Some(v),
-        Bound::Unbounded => None,
-    }
-}
-
-impl<D, R: PartialOrd + Clone> Truncated<D, R> {
-    pub fn new(distribution: D, range: impl RangeBounds<R>) -> Result<Self, TruncatedError> {
-        // Works for float and integer ranges, but verifies that both
-        // ends of the bound, if not unbounded, are compable, e.g. if
-        // it's a float, it's not a NaN
-        let range = (range.start_bound().cloned(), range.end_bound().cloned());
-        let (start, end) = (value(&range.0), value(&range.1));
-        if [start, end]
-            .into_iter()
-            .flatten()
-            .any(|v| v.partial_cmp(v).is_none())
+        if let (Some(min), Some(max)) = (min, max)
+            && min >= max
         {
-            return Err(TruncatedError::IncomparableBound);
-        }
-        if let (Some(a), Some(b)) = (start, end) {
-            let both_inclusive = matches!(range, (Bound::Included(_), Bound::Included(_)));
-            if b < a || (b == a && !both_inclusive) {
-                return Err(TruncatedError::EmptyRange);
-            }
+            return Err(TruncatedError::EmptyRange { min, max });
         }
         Ok(Self {
-            distribution,
-            range,
+            min,
+            max,
+            distribution: Box::new(distribution),
         })
+    }
+
+    fn contains(&self, x: f64) -> bool {
+        self.min.is_none_or(|min| x > min) && self.max.is_none_or(|max| x <= max)
     }
 }
 
-impl<D: Distribution<R>, R: PartialOrd> Distribution<R> for Truncated<D, R> {
-    fn sample<Rng: rand::Rng + ?Sized>(&self, rng: &mut Rng) -> R {
+impl rand_distr::Distribution<f64> for Truncated {
+    fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> f64 {
         for _ in 0..MAX_ATTEMPTS {
             let x = self.distribution.sample(rng);
-            if self.range.contains(&x) {
+            if self.contains(x) {
                 return x;
             }
         }
         panic!("truncation range has negligible probability mass under the inner distribution");
     }
 }
+
+// The "remote" tag above makes the derives generate inherent
+// serialize()/deserialize() functions instead of the trait impls, so
+// that deserialisation can go through new()
+impl<'de> Deserialize<'de> for Truncated {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let Truncated {
+            min,
+            max,
+            distribution,
+        } = Truncated::deserialize(deserializer)?;
+        Truncated::new(min, max, *distribution).map_err(de::Error::custom)
+    }
+}
+
+impl Serialize for Truncated {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Truncated::serialize(self, serializer)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TruncatedError {
+    InvalidBound(f64),
+    EmptyRange { min: f64, max: f64 },
+}
+
+impl fmt::Display for TruncatedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidBound(x) => write!(f, "truncated: bounds must be finite, got {x}"),
+            Self::EmptyRange { min, max } => {
+                write!(f, "truncated: no value satisfies {min} < x <= {max}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for TruncatedError {}

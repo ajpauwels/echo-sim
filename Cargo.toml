@@ -7,7 +7,6 @@ edition = "2024"
 config = "0.15.27"
 duration-str = "0.21.0"
 nexosim = "1.0.0"
-num-traits = "0.2.19"
 rand = { version = "0.10.3", features = ["serde"] }
 rand_distr = { version = "0.6.0", features = ["serde"] }
 serde = "1.0.229"

@@ -3,41 +3,11 @@ use std::{error::Error, fmt::Display};
 use config::{Config as ExternalConfig, ConfigError as ExternalConfigError};
 use serde::{Deserialize, Serialize};
 
-use crate::distribution::Distribution;
-
-#[derive(Deserialize, Serialize, Clone, Debug, Default)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum DistributionConfig {
-    #[default]
-    Exp1,
-    Exp {
-        lambda: f64,
-    },
-    Affine {
-        scale: Option<f64>,
-        offset: Option<f64>,
-        #[serde(default)]
-        scale_offset: bool,
-        distribution: Box<DistributionConfig>,
-    },
-    Truncated {
-        min: Option<f64>,
-        max: Option<f64>,
-        distribution: Box<DistributionConfig>,
-    },
-    Mixture {
-        components: Vec<WeightedDistributionConfig>,
-    },
-}
-
-#[derive(Deserialize, Serialize, Clone, Debug, Default)]
-pub struct WeightedDistributionConfig {
-    pub weight: f64,
-    pub distribution: DistributionConfig,
-}
+use crate::{distribution::Distribution, participation::Participation};
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default)]
 pub struct MessageGeneration {
+    pub participation: Participation,
     pub iat_distribution: Distribution,
 }
 
