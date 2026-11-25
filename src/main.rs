@@ -3,6 +3,7 @@ use std::time::Duration;
 use chat::Chat;
 use client::Client;
 use nexosim::{
+    ports::Output,
     simulation::{Mailbox, SimInit, SimulationError},
     time::MonotonicTime,
 };
@@ -27,6 +28,7 @@ fn main() -> Result<(), SimulationError> {
     let config_path = "./config";
     let config_env_prefix = "APPCFG";
     let config = config::load_config(config_path, config_env_prefix).unwrap();
+    let mapping = config::load_mapping(&config.mapping_file, true).unwrap();
 
     // Seed the master and sub-master rngs. Xoshiro256++ is a non-CS
     // PRNG as its internal 64-bit state can be trivially recovered,
@@ -35,44 +37,76 @@ fn main() -> Result<(), SimulationError> {
     let mut master_rng = Xoshiro256PlusPlus::seed_from_u64(config.seed);
     let mut message_generation_rng = Xoshiro256PlusPlus::from_rng(&mut master_rng);
 
-    // Here we go
-    println!("{}", serde_saphyr::to_string(&config).unwrap());
-
-    for _ in 0..1 {
-        let _ = Chat::new_with_rng(
-            config.message_generation.iat_distribution.clone(),
-            Vec::new(),
-            Xoshiro256PlusPlus::from_rng(&mut message_generation_rng),
-        );
-    }
-
+    // Make the provider
     let mut provider = Provider::default();
     let provider_mbox = Mailbox::new();
-    let mut client1 = Client::new("client1".to_owned(), "client2".to_owned());
-    let client1_mbox = Mailbox::new();
-    client1
-        .message_out
-        .connect(Provider::receive, &provider_mbox);
-    provider.add_client("client1", &client1_mbox);
-    let mut client2 = Client::new("client2".to_owned(), "client1".to_owned());
-    let client2_mbox = Mailbox::new();
-    client2
-        .message_out
-        .connect(Provider::receive, &provider_mbox);
-    provider.add_client("client2", &client2_mbox);
+
+    // Identify the number of clients directly from parsing the
+    // mapping file
+    let num_clients = mapping.values().flatten().copied().max().unwrap() + 1;
+
+    // Build out the clients, connecting each one bidirectionally to
+    // the provider
+    let clients: Vec<(Client, Mailbox<Client>)> = (0..num_clients)
+        .map(|id| {
+            let mut client = Client::new(id);
+            let mailbox = Mailbox::new();
+            client
+                .message_out
+                .connect(Provider::receive, &provider_mbox);
+            provider.add_client(id, &mailbox);
+            (client, mailbox)
+        })
+        .collect();
+
+    // Build out the chats which schedule message compositions
+    let chats = mapping
+        .into_iter()
+        .map(|(id, participants)| {
+            (
+                Chat::new_with_rng(
+                    id,
+                    participants
+                        .iter()
+                        .map(|&participant_idx| {
+                            let (_, mailbox) = &clients[participant_idx];
+                            let mut output = Output::new();
+                            output.connect(Client::compose, mailbox);
+                            (participant_idx, output)
+                        })
+                        .collect(),
+                    config.message_generation.iat_distribution.clone(),
+                    config
+                        .message_generation
+                        .participation
+                        .for_size(participants.len())
+                        .unwrap()
+                        .clone(),
+                    Xoshiro256PlusPlus::from_rng(&mut message_generation_rng),
+                )
+                .unwrap(),
+                Mailbox::new(),
+            )
+        })
+        .collect::<Vec<(_, _)>>();
 
     // let input = EventSource::new()
     //     .connect(Client::receive, &client1_mbox)
     //     .register(&mut bench);
     // let (sink, _) = event_slot(SinkState::Enabled);
     // client1.message_out.connect_sink(sink);
-    let bench = SimInit::new();
+    let mut bench = SimInit::new();
     let t0 = MonotonicTime::EPOCH;
-    let mut simulation = bench
-        .add_model(provider, provider_mbox, "provider")
-        .add_model(client1, client1_mbox, "client1")
-        .add_model(client2, client2_mbox, "client2")
-        .init(t0)?;
+    bench = bench.add_model(provider, provider_mbox, "provider");
+    for (client, mailbox) in clients {
+        let id_string = client.id_string();
+        bench = bench.add_model(client, mailbox, &id_string);
+    }
+    for (chat, mailbox) in chats {
+        let id_string = chat.id_string();
+        bench = bench.add_model(chat, mailbox, &id_string);
+    }
+    let mut simulation = bench.init(t0)?;
     simulation.step_until(Duration::from_secs(10))?;
     Ok(())
 }

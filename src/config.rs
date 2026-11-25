@@ -1,6 +1,14 @@
-use std::{error::Error, fmt::Display};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fmt::Display,
+    fs::File,
+    io,
+    num::{self, NonZeroUsize},
+};
 
 use config::{Config as ExternalConfig, ConfigError as ExternalConfigError};
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 
 use crate::{distribution::Distribution, participation::Participation};
@@ -15,6 +23,7 @@ pub struct MessageGeneration {
 pub struct Config {
     #[serde(default)]
     pub seed: u64,
+    pub mapping_file: String,
     pub message_generation: MessageGeneration,
 }
 
@@ -63,4 +72,80 @@ pub fn load_config(path: &str, prefix: &str) -> Result<Config, ConfigError> {
         .add_source(config::Environment::with_prefix(prefix).separator("_"))
         .build()?
         .try_deserialize::<Config>()?)
+}
+
+pub type Mapping = HashMap<usize, Vec<usize>>;
+
+#[derive(Debug)]
+pub enum MappingError {
+    Fs(io::Error),
+    Deserialisation(serde_json::Error),
+    UsizeParsing(num::ParseIntError),
+}
+
+impl Error for MappingError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Fs(error) => Some(error),
+            Self::Deserialisation(error) => Some(error),
+            Self::UsizeParsing(error) => Some(error),
+        }
+    }
+}
+
+impl Display for MappingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Fs(error) => write!(f, "file: could not open mapping, {error}"),
+            Self::Deserialisation(error) => {
+                write!(f, "deserialisation: could not deserialise mapping, {error}")
+            }
+            Self::UsizeParsing(error) => {
+                write!(
+                    f,
+                    "usize parsing: could not convert id string to usize, {error}"
+                )
+            }
+        }
+    }
+}
+
+impl From<io::Error> for MappingError {
+    fn from(value: io::Error) -> Self {
+        Self::Fs(value)
+    }
+}
+
+impl From<serde_json::Error> for MappingError {
+    fn from(value: serde_json::Error) -> Self {
+        Self::Deserialisation(value)
+    }
+}
+
+impl From<num::ParseIntError> for MappingError {
+    fn from(value: num::ParseIntError) -> Self {
+        Self::UsizeParsing(value)
+    }
+}
+
+pub fn load_mapping(path: &str, zero_index: bool) -> Result<Mapping, MappingError> {
+    let offset = if zero_index { 1 } else { 0 };
+    let raw: HashMap<String, Vec<String>> =
+        serde_json::from_reader(GzDecoder::new(File::open(path)?))?;
+    raw.into_iter()
+        .map(|(id_string, participants)| {
+            let participants = participants
+                .iter()
+                .map(|participant_id_string| {
+                    participant_id_string
+                        .parse::<NonZeroUsize>()
+                        .map(|id| id.get() - offset)
+                })
+                .collect::<Result<_, _>>()?;
+            Ok((
+                id_string.parse::<NonZeroUsize>()?.get() - offset,
+                participants,
+            ))
+        })
+        .collect()
 }

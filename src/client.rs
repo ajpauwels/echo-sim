@@ -8,17 +8,15 @@ use crate::{composition::Composition, message::Message};
 
 #[derive(Serialize, Deserialize)]
 pub struct Client {
-    id: String,
-    to: String,
+    id: usize,
     pub message_out: Output<Message>,
 }
 
 #[Model]
 impl Client {
-    pub fn new(id: String, to: String) -> Self {
+    pub fn new(id: usize) -> Self {
         Client {
             id,
-            to,
             message_out: Output::<Message>::default(),
         }
     }
@@ -30,16 +28,26 @@ impl Client {
         );
     }
 
-    #[nexosim(schedulable)]
-    pub async fn send(&mut self, _: Composition, cx: &Context<Self>) {
-        let message = Message {
-            to: self.to.clone(),
-            from: self.id.clone(),
-            content: "hello, world!".to_owned(),
-        };
-        self.message_out.send(message).await;
-        println!("Sending message at: {}", cx.time());
-        // cx.schedule_event(Duration::from_secs(2), schedulable!(Self::send), ())
-        //     .unwrap();
+    pub async fn compose(&mut self, composition: Composition, cx: &Context<Self>) {}
+
+    pub fn id(&self) -> usize {
+        self.id
     }
+
+    pub fn id_string(&self) -> String {
+        format!("client_{}", self.id)
+    }
+
+    // #[nexosim(schedulable)]
+    // pub async fn send(&mut self, _: Composition, cx: &Context<Self>) {
+    //     let message = Message {
+    //         to: self.to.clone(),
+    //         from: self.id.clone(),
+    //         content: "hello, world!".to_owned(),
+    //     };
+    //     self.message_out.send(message).await;
+    //     println!("Sending message at: {}", cx.time());
+    //     // cx.schedule_event(Duration::from_secs(2), schedulable!(Self::send), ())
+    //     //     .unwrap();
+    // }
 }

@@ -1,14 +1,13 @@
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Composition {
-    chat_id: u64,
-    recipients: Vec<u64>,
+    chat_id: usize,
+    recipients: Vec<usize>,
 }
 
 impl Composition {
-    pub fn new(chat_id: u64, recipients: Vec<u64>) -> Self {
+    pub fn new(chat_id: usize, recipients: Vec<usize>) -> Self {
         Composition {
             chat_id,
             recipients,

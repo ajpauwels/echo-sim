@@ -1,4 +1,5 @@
 seed: 0
+mapping_file: "./config/mapping.json.gz"
 message_generation:
   participation:
     - from: 2

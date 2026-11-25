@@ -1,21 +1,22 @@
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{fmt, time::Duration};
 
 use nexosim::{
     model::{Context, Model, schedulable},
     ports::Output,
-    simulation::Address,
 };
-use rand::Rng;
-use rand_distr::{Distribution, weighted::WeightedIndex};
+use rand::{Rng, seq::SliceRandom};
+use rand_distr::Distribution;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{client::Client, composition::Composition};
+use crate::composition::Composition;
 
 #[derive(Serialize, Deserialize)]
-pub struct Chat<D, R> {
-    pub composition_outs: BTreeMap<String, Output<Composition>>,
-    pub iat_distribution: D,
-    pub participation: WeightedIndex<f64>,
+pub struct Chat<D1, D2, R> {
+    id: usize,
+    id_string: String,
+    pub participants: Vec<(usize, Output<Composition>)>,
+    pub iat_distribution: D1,
+    pub participation_distribution: D2,
     rng: R,
 }
 
@@ -30,29 +31,35 @@ pub struct Chat<D, R> {
 // }
 
 #[Model]
-impl<D, R> Chat<D, R>
+impl<D1, D2, R> Chat<D1, D2, R>
 where
-    D: Distribution<f64> + Send + Serialize + DeserializeOwned + 'static,
+    D1: Distribution<f64> + Send + Serialize + DeserializeOwned + 'static,
+    D2: Distribution<usize> + Send + Serialize + DeserializeOwned + 'static,
     R: Rng + Send + Serialize + DeserializeOwned + 'static,
 {
     pub fn new_with_rng(
-        iat_distribution: D,
-        participation_weights: Vec<f64>,
-        rng: R,
+        id: usize,
+        mut participants: Vec<(usize, Output<Composition>)>,
+        iat_distribution: D1,
+        participation_distribution: D2,
+        mut rng: R,
     ) -> Result<Self, ChatError> {
+        participants.shuffle(&mut rng);
         Ok(Chat {
-            composition_outs: BTreeMap::default(),
+            id,
+            id_string: format!("chat_{id}"),
+            participants,
             iat_distribution,
-            participation: WeightedIndex::new(participation_weights)?,
+            participation_distribution,
             rng,
         })
     }
 
-    pub fn add_client(&mut self, id: &str, address: impl Into<Address<Client>>) {
-        let mut output = Output::new();
-        output.connect(Client::send, address);
-        self.composition_outs.insert(id.to_owned(), output);
-    }
+    // pub fn add_client(&mut self, id: &str, address: impl Into<Address<Client>>) {
+    //     let mut output = Output::new();
+    //     output.connect(Client::send, address);
+    //     self.composition_outs.insert(id.to_owned(), output);
+    // }
 
     #[nexosim(init)]
     async fn init(&mut self, cx: &Context<Self>) {
@@ -62,7 +69,7 @@ where
             // creates problems
             // Duration::from_secs_f64(iat).max(Duration::from_nanos(1)),
             Duration::from_secs_f64(iat),
-            schedulable!(Chat::<D, R>::compose),
+            schedulable!(Chat::<D1, D2, R>::compose),
             (),
         )
         .unwrap()
@@ -70,9 +77,18 @@ where
 
     #[nexosim(schedulable)]
     async fn compose(&mut self, _: ()) {
+        let idx = self.participation_distribution.sample(&mut self.rng);
         // if let Some(output) = self.composition_outs.get_mut(&author) {
         //     output.send(Composition::new()).await;
         // }
+    }
+
+    pub fn id(&self) -> usize {
+        self.id
+    }
+
+    pub fn id_string(&self) -> String {
+        format!("chat_{}", self.id)
     }
 }
 
