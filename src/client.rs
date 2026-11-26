@@ -1,5 +1,6 @@
 use nexosim::{model::Model, ports::Output};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{composition::Composition, message::Message};
 
@@ -27,8 +28,10 @@ impl Client {
 
     pub async fn compose(&mut self, composition: Composition) {
         let message = Message {
+            id: Uuid::new_v4(),
             to: composition.recipients,
             from: self.id,
+            chat_id: composition.chat_id,
             content: "hello, world!".to_owned(),
         };
         self.message_out.send(message).await;

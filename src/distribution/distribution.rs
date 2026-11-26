@@ -2,7 +2,7 @@ use rand::Rng;
 use rand_distr::Exp1;
 use serde::{Deserialize, Serialize};
 
-use crate::{affine::Affine, exp::Exp, mixture::Mixture, truncated::Truncated};
+use crate::distribution::{Affine, Exp, Mixture, Truncated};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(tag = "type", rename_all = "snake_case")]

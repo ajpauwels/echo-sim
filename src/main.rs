@@ -10,18 +10,14 @@ use nexosim::{
 use provider::Provider;
 use rand::{SeedableRng, rngs::Xoshiro256PlusPlus};
 
-mod affine;
 mod chat;
 mod client;
 mod composition;
 mod config;
 mod distribution;
-mod exp;
 mod message;
-mod mixture;
 mod participation;
 mod provider;
-mod truncated;
 
 fn main() -> Result<(), SimulationError> {
     // Get app config
