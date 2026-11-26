@@ -1,11 +1,8 @@
 use std::{collections::BTreeMap, fmt};
 
-use rand_distr::weighted::WeightedIndex;
+use rand::{Rng, RngExt};
+use rand_distr::{Distribution, weighted::WeightedIndex};
 use serde::{Deserialize, Serialize};
-
-// How many of a chat's most active members have a weight of their
-// own; all the members beyond them share one more weight
-const RANKED_SENDERS: usize = 3;
 
 // The smallest chat is a dyad, so that is where the bands start
 const MIN_CHAT_SIZE: usize = 2;
@@ -24,11 +21,40 @@ pub struct Participation {
 }
 
 impl Participation {
-    pub fn for_size(&self, size: usize) -> Option<&WeightedIndex<f64>> {
-        self.bands
-            .range(..=size)
-            .next_back()
-            .map(|(_, index)| index)
+    pub fn for_size(&self, size: usize) -> Option<ChatParticipation> {
+        let (_, ranks) = self.bands.range(..=size).next_back()?;
+        // Every weight needs a member to go to, or a sample could
+        // point past the last one
+        (ranks.weights().len() <= size).then(|| ChatParticipation {
+            ranks: ranks.clone(),
+            size,
+        })
+    }
+}
+
+// Who authors the next message in a chat of `size` members, as an
+// index into those members in rank order, most active first. Every
+// weight but the last belongs to one member, and the last is shared
+// by every member from that rank on. It can only be built through
+// Participation::for_size(), which pairs the size with the band that
+// applies to it
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct ChatParticipation {
+    ranks: WeightedIndex<f64>,
+    size: usize,
+}
+
+impl Distribution<usize> for ChatParticipation {
+    fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> usize {
+        let rank = self.ranks.sample(rng);
+        let last = self.ranks.weights().len() - 1;
+        if rank == last && self.size > last + 1 {
+            // The last weight belongs to every member from that
+            // rank on, picked uniformly
+            rng.random_range(last..self.size)
+        } else {
+            rank
+        }
     }
 }
 
@@ -46,18 +72,13 @@ impl TryFrom<Vec<ParticipationBand>> for Participation {
                 next: pair[1].from,
             });
         }
-        for size in MIN_CHAT_SIZE + 1..=RANKED_SENDERS + 1 {
-            if value.get(size - MIN_CHAT_SIZE).map(|band| band.from) != Some(size) {
-                return Err(ParticipationError::MissingBand { size });
-            }
-        }
         let mut bands = BTreeMap::new();
         for ParticipationBand { from, weights } in value {
-            let expected = from.min(RANKED_SENDERS + 1);
-            if weights.len() != expected {
+            // A band applies to chats of `from` members and more, and
+            // every weight needs a member to go to
+            if weights.is_empty() || weights.len() > from {
                 return Err(ParticipationError::WeightCount {
                     from,
-                    expected,
                     got: weights.len(),
                 });
             }
@@ -93,12 +114,8 @@ pub enum ParticipationError {
         from: usize,
         next: usize,
     },
-    MissingBand {
-        size: usize,
-    },
     WeightCount {
         from: usize,
-        expected: usize,
         got: usize,
     },
     Weights {
@@ -119,18 +136,9 @@ impl fmt::Display for ParticipationError {
                 f,
                 "participation: bands must be in strictly increasing order of `from`, got {next} after {from}"
             ),
-            Self::MissingBand { size } => write!(
+            Self::WeightCount { from, got } => write!(
                 f,
-                "participation: chat size {size} needs a band of its own, because every size up to {} takes a different number of weights",
-                RANKED_SENDERS + 1
-            ),
-            Self::WeightCount {
-                from,
-                expected,
-                got,
-            } => write!(
-                f,
-                "participation: the band from {from} needs {expected} weights, got {got}"
+                "participation: the band from {from} needs between 1 and {from} weights, got {got}"
             ),
             Self::Weights { from, error } => write!(
                 f,

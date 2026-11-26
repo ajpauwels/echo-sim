@@ -80,8 +80,7 @@ fn main() -> Result<(), SimulationError> {
                         .message_generation
                         .participation
                         .for_size(participants.len())
-                        .unwrap()
-                        .clone(),
+                        .unwrap(),
                     Xoshiro256PlusPlus::from_rng(&mut message_generation_rng),
                 )
                 .unwrap(),
@@ -90,11 +89,6 @@ fn main() -> Result<(), SimulationError> {
         })
         .collect::<Vec<(_, _)>>();
 
-    // let input = EventSource::new()
-    //     .connect(Client::receive, &client1_mbox)
-    //     .register(&mut bench);
-    // let (sink, _) = event_slot(SinkState::Enabled);
-    // client1.message_out.connect_sink(sink);
     let mut bench = SimInit::new();
     let t0 = MonotonicTime::EPOCH;
     bench = bench.add_model(provider, provider_mbox, "provider");
@@ -107,6 +101,6 @@ fn main() -> Result<(), SimulationError> {
         bench = bench.add_model(chat, mailbox, &id_string);
     }
     let mut simulation = bench.init(t0)?;
-    simulation.step_until(Duration::from_secs(10))?;
+    simulation.step_until(Duration::from_secs(86400))?;
     Ok(())
 }

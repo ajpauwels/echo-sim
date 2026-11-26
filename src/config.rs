@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     error::Error,
     fmt::Display,
     fs::File,
@@ -74,7 +74,7 @@ pub fn load_config(path: &str, prefix: &str) -> Result<Config, ConfigError> {
         .try_deserialize::<Config>()?)
 }
 
-pub type Mapping = HashMap<usize, Vec<usize>>;
+pub type Mapping = BTreeMap<usize, Vec<usize>>;
 
 #[derive(Debug)]
 pub enum MappingError {

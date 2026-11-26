@@ -1,7 +1,4 @@
-use nexosim::{
-    model::{Context, Model},
-    ports::Output,
-};
+use nexosim::{model::Model, ports::Output};
 use serde::{Deserialize, Serialize};
 
 use crate::{composition::Composition, message::Message};
@@ -22,17 +19,24 @@ impl Client {
     }
 
     pub async fn receive(&mut self, message: Message) {
-        println!(
-            "{} received message from {}: {}",
-            self.id, message.from, message.content
-        );
+        // println!(
+        //     "{} received message from {}: {}",
+        //     self.id, message.from, message.content
+        // );
     }
 
-    pub async fn compose(&mut self, composition: Composition, cx: &Context<Self>) {}
-
-    pub fn id(&self) -> usize {
-        self.id
+    pub async fn compose(&mut self, composition: Composition) {
+        let message = Message {
+            to: composition.recipients,
+            from: self.id,
+            content: "hello, world!".to_owned(),
+        };
+        self.message_out.send(message).await;
     }
+
+    // pub fn id(&self) -> usize {
+    //     self.id
+    // }
 
     pub fn id_string(&self) -> String {
         format!("client_{}", self.id)

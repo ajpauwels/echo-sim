@@ -13,7 +13,6 @@ use crate::composition::Composition;
 #[derive(Serialize, Deserialize)]
 pub struct Chat<D1, D2, R> {
     id: usize,
-    id_string: String,
     pub participants: Vec<(usize, Output<Composition>)>,
     pub iat_distribution: D1,
     pub participation_distribution: D2,
@@ -47,7 +46,6 @@ where
         participants.shuffle(&mut rng);
         Ok(Chat {
             id,
-            id_string: format!("chat_{id}"),
             participants,
             iat_distribution,
             participation_distribution,
@@ -55,20 +53,13 @@ where
         })
     }
 
-    // pub fn add_client(&mut self, id: &str, address: impl Into<Address<Client>>) {
-    //     let mut output = Output::new();
-    //     output.connect(Client::send, address);
-    //     self.composition_outs.insert(id.to_owned(), output);
-    // }
-
     #[nexosim(init)]
     async fn init(&mut self, cx: &Context<Self>) {
         let iat = self.iat_distribution.sample(&mut self.rng);
         cx.schedule_event(
             // Clamp to 1 nanosecond if we get 0-samples and it
             // creates problems
-            // Duration::from_secs_f64(iat).max(Duration::from_nanos(1)),
-            Duration::from_secs_f64(iat),
+            Duration::from_secs_f64(iat).max(Duration::from_nanos(1)),
             schedulable!(Chat::<D1, D2, R>::compose),
             (),
         )
@@ -76,16 +67,36 @@ where
     }
 
     #[nexosim(schedulable)]
-    async fn compose(&mut self, _: ()) {
-        let idx = self.participation_distribution.sample(&mut self.rng);
-        // if let Some(output) = self.composition_outs.get_mut(&author) {
-        //     output.send(Composition::new()).await;
-        // }
+    async fn compose(&mut self, _: (), cx: &Context<Self>) {
+        let sender_idx = self.participation_distribution.sample(&mut self.rng);
+        let recipients: Vec<usize> = self
+            .participants
+            .iter()
+            .enumerate()
+            .filter_map(|(recipient_idx, (recipient_id, _))| {
+                if recipient_idx != sender_idx {
+                    Some(*recipient_id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let (_, output) = &mut self.participants[sender_idx];
+        output.send(Composition::new(self.id, recipients)).await;
+        let iat = self.iat_distribution.sample(&mut self.rng);
+        cx.schedule_event(
+            // Clamp to 1 nanosecond if we get 0-samples and it
+            // creates problems
+            Duration::from_secs_f64(iat).max(Duration::from_nanos(1)),
+            schedulable!(Chat::<D1, D2, R>::compose),
+            (),
+        )
+        .unwrap()
     }
 
-    pub fn id(&self) -> usize {
-        self.id
-    }
+    // pub fn id(&self) -> usize {
+    //     self.id
+    // }
 
     pub fn id_string(&self) -> String {
         format!("chat_{}", self.id)
