@@ -130,7 +130,7 @@ impl From<num::ParseIntError> for MappingError {
 
 pub fn load_mapping(path: &str, zero_index: bool) -> Result<Mapping, MappingError> {
     let offset = if zero_index { 1 } else { 0 };
-    let raw: HashMap<String, Vec<String>> =
+    let raw: BTreeMap<String, Vec<String>> =
         serde_json::from_reader(GzDecoder::new(File::open(path)?))?;
     raw.into_iter()
         .map(|(id_string, participants)| {
