@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use chat::Chat;
 use client::Client;
 use nexosim::{
@@ -9,6 +7,7 @@ use nexosim::{
 };
 use provider::Provider;
 use rand::{SeedableRng, rngs::Xoshiro256PlusPlus};
+use trace_file::TraceFile;
 
 mod chat;
 mod client;
@@ -18,6 +17,8 @@ mod distribution;
 mod message;
 mod participation;
 mod provider;
+mod trace_file;
+mod trace_record;
 
 fn main() -> Result<(), SimulationError> {
     // Get app config
@@ -32,10 +33,15 @@ fn main() -> Result<(), SimulationError> {
     // it an excellent simulation PRNG
     let mut master_rng = Xoshiro256PlusPlus::seed_from_u64(config.seed);
     let mut message_generation_rng = Xoshiro256PlusPlus::from_rng(&mut master_rng);
+    let provider_rng = Xoshiro256PlusPlus::from_rng(&mut master_rng);
 
     // Make the provider
-    let mut provider = Provider::default();
+    let mut provider = Provider::new(config.provider.sojourn_distribution, provider_rng);
     let provider_mbox = Mailbox::new();
+
+    // Add the trace sink
+    let trace_file = TraceFile::create("trace.bin").unwrap();
+    provider.trace_out.connect_sink(trace_file.clone());
 
     // Identify the number of clients directly from parsing the
     // mapping file
@@ -74,7 +80,7 @@ fn main() -> Result<(), SimulationError> {
                     config.message_generation.iat_distribution.clone(),
                     config
                         .message_generation
-                        .participation
+                        .participation_distribution
                         .for_size(participants.len())
                         .unwrap(),
                     Xoshiro256PlusPlus::from_rng(&mut message_generation_rng),
@@ -85,7 +91,9 @@ fn main() -> Result<(), SimulationError> {
         })
         .collect::<Vec<(_, _)>>();
 
-    let mut bench = SimInit::new();
+    // Assemble the simulation, single-thread is faster than
+    // multi-threaded since we're not fanning messages out
+    let mut bench = SimInit::with_num_threads(1);
     let t0 = MonotonicTime::EPOCH;
     bench = bench.add_model(provider, provider_mbox, "provider");
     for (client, mailbox) in clients {
@@ -97,6 +105,12 @@ fn main() -> Result<(), SimulationError> {
         bench = bench.add_model(chat, mailbox, &id_string);
     }
     let mut simulation = bench.init(t0)?;
-    simulation.step_until(Duration::from_secs(86400))?;
+
+    // Run the simulation to some specified time
+    simulation.step_until(config.duration)?;
+
+    // Flush all remaining data to the trace file
+    trace_file.flush().unwrap();
+
     Ok(())
 }

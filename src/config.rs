@@ -5,17 +5,24 @@ use std::{
     fs::File,
     io,
     num::{self, NonZeroUsize},
+    time::Duration,
 };
 
 use config::{Config as ExternalConfig, ConfigError as ExternalConfigError};
+use duration_str::deserialize_duration;
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 
 use crate::{distribution::Distribution, participation::Participation};
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default)]
+pub struct ProviderConfig {
+    pub sojourn_distribution: Distribution,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
 pub struct MessageGeneration {
-    pub participation: Participation,
+    pub participation_distribution: Participation,
     pub iat_distribution: Distribution,
 }
 
@@ -23,8 +30,11 @@ pub struct MessageGeneration {
 pub struct Config {
     #[serde(default)]
     pub seed: u64,
+    #[serde(deserialize_with = "deserialize_duration")]
+    pub duration: Duration,
     pub mapping_file: String,
     pub message_generation: MessageGeneration,
+    pub provider: ProviderConfig,
 }
 
 #[derive(Debug)]

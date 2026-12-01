@@ -13,6 +13,7 @@ use crate::composition::Composition;
 #[derive(Serialize, Deserialize)]
 pub struct Chat<D1, D2, R> {
     id: usize,
+    message_counter: u64,
     pub participants: Vec<(usize, Output<Composition>)>,
     pub iat_distribution: D1,
     pub participation_distribution: D2,
@@ -46,6 +47,7 @@ where
         participants.shuffle(&mut rng);
         Ok(Chat {
             id,
+            message_counter: 0,
             participants,
             iat_distribution,
             participation_distribution,
@@ -82,7 +84,10 @@ where
             })
             .collect();
         let (_, output) = &mut self.participants[sender_idx];
-        output.send(Composition::new(self.id, recipients)).await;
+        output
+            .send(Composition::new(self.id, self.message_counter, recipients))
+            .await;
+        self.message_counter += 1;
         let iat = self.iat_distribution.sample(&mut self.rng);
         cx.schedule_event(
             // Clamp to 1 nanosecond if we get 0-samples and it

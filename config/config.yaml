@@ -1,7 +1,8 @@
 seed: 0
+duration: 7d
 mapping_file: "./config/mapping.json.gz"
 message_generation:
-  participation:
+  participation_distribution:
     - from: 2
       weights:
         - 0.5504449314953347
@@ -114,3 +115,10 @@ message_generation:
               distribution:
                 type: exp
                 lambda: 0.6303
+provider:
+  sojourn_distribution:
+    type: affine
+    offset: 0.005
+    distribution:
+      type: exp
+      lambda: 200.0

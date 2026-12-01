@@ -1,3 +1,4 @@
 /target
 /pdfs
 .DS_Store
+*.bin
